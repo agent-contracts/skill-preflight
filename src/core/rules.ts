@@ -437,7 +437,7 @@ function mcpConfigRule(): Rule {
             });
           }
 
-          if (command && /^(npx|uvx|pipx)$/i.test(command) && !hasPinnedToolPackage(args)) {
+          if (command && /^(npx|uvx|pipx)$/i.test(command) && !hasPinnedToolPackage(command, args)) {
             findings.push({
               id: "mcp.unpinned-tool-package",
               category: "footprint",
@@ -856,7 +856,22 @@ function getMcpServers(parsed: Record<string, unknown>): Array<[string, unknown]
   return [];
 }
 
-function hasPinnedToolPackage(args: string[]): boolean {
+function hasPinnedToolPackage(command: string, args: string[]): boolean {
+  const sourceOption = command.toLowerCase() === "uvx" ? "--from"
+    : command.toLowerCase() === "pipx" ? "--spec" : undefined;
+  if (sourceOption) {
+    // Only inspect leading source options; a flag after the executable belongs to the tool.
+    const sourceIndex = command.toLowerCase() === "uvx" ? 0 : args[0] === "run" ? 1 : -1;
+    const option = args[sourceIndex] ?? "";
+    if (option === sourceOption || option.startsWith(`${sourceOption}=`)) {
+      const source = args[sourceIndex] === sourceOption
+        ? args[sourceIndex + 1] ?? ""
+        : args[sourceIndex].slice(sourceOption.length + 1);
+      // The explicit source selects the package, not a version-like argument passed to the tool.
+      return /^[a-z0-9][a-z0-9._-]*(?:\[[a-z0-9._-]+(?:,[a-z0-9._-]+)*\])?==[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc|\.post|\.dev)[0-9]+)*(?:\+[a-z0-9]+(?:[._-][a-z0-9]+)*)?$/i.test(source);
+    }
+  }
+
   return args.some((arg) => {
     if (arg.startsWith("-")) {
       return false;

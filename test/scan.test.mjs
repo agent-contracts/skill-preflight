@@ -612,6 +612,43 @@ describe("SkillPreflight scanner", () => {
     }
   });
 
+  for (const [command, args, pinned] of [
+    ["uvx", ["--from", "mcp-server-demo==1.2.3", "demo"], true],
+    ["uvx", ["--from=mcp-server-demo==1.2.3", "demo"], true],
+    ["uvx", ["--from", "mcp-server-demo[cli]==1.2", "demo"], true],
+    ["pipx", ["run", "--spec", "mcp-server-demo==1.2.3", "demo"], true],
+    ["pipx", ["run", "--spec=mcp-server-demo==1.2.3", "demo"], true],
+    ["pipx", ["run", "--spec", "mcp-server-demo==1.2.3rc1", "demo"], true],
+    ["uvx", ["mcp-server-demo@1.2.3"], true],
+    ["npx", ["-y", "@example/mcp-server-demo@1.2.3"], true],
+    ["uvx", ["--from", "mcp-server-demo>=1.2.3", "demo"], false],
+    ["uvx", ["--from", "mcp-server-demo==1.2.*", "demo"], false],
+    ["pipx", ["run", "--spec", "mcp-server-demo~=1.2.3", "demo"], false],
+    ["pipx", ["run", "--spec", "mcp-server-demo==1.2.3,!=1.2.4", "demo"], false],
+    ["uvx", ["--from", "mcp-server-demo", "demo@1.2.3"], false],
+    ["pipx", ["run", "--spec=mcp-server-demo", "demo@1.2.3"], false],
+    ["uvx", ["demo", "--from", "other-package==1.2.3"], false],
+    ["pipx", ["run", "demo", "--spec=other-package==1.2.3"], false],
+    ["npx", ["mcp-server-demo==1.2.3"], false]
+  ]) {
+    it(`classifies MCP package pinning for ${command} ${args.join(" ")}`, async (t) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-mcp-pins-"));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      await writeFile(path.join(root, "SKILL.md"), "---\nname: mcp-pins\ndescription: Test package pins\n---\nReview text only.\n");
+      await writeFile(path.join(root, ".mcp.json"), JSON.stringify({
+        mcpServers: { demo: { command, args } }
+      }, null, 2));
+
+      const report = await scanSkillRoot(root, "mcp-pins");
+      const finding = report.findings.find((item) => item.id === "mcp.unpinned-tool-package");
+      assert.equal(Boolean(finding), !pinned);
+      if (finding) {
+        assert.equal(finding.file, ".mcp.json");
+        assert.equal(finding.line, 5);
+      }
+    });
+  }
+
   it("distinguishes MCP environment references from hardcoded secrets", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-mcp-env-"));
     const configPath = path.join(tempRoot, ".mcp.json");
