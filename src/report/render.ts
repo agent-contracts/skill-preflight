@@ -397,6 +397,10 @@ function renderSarif(report: ScanReport): string {
   for (const skill of report.reports) {
     for (const finding of skill.findings) {
       ruleMap.set(finding.id, finding);
+      const skillPath = displaySkillPath(skill);
+      const findingPath = finding.file
+        ? [skillPath, finding.file].filter((part) => part !== ".").join("/")
+        : skillPath;
       results.push({
         ruleId: finding.id,
         level: sarifLevel(finding),
@@ -407,7 +411,7 @@ function renderSarif(report: ScanReport): string {
           {
             physicalLocation: {
               artifactLocation: {
-                uri: finding.file ? normalizeSarifUri(finding.file) : normalizeSarifUri(displaySkillPath(skill))
+                uri: normalizeSarifUri(findingPath)
               },
               region: finding.line ? { startLine: finding.line } : undefined
             }
@@ -607,5 +611,5 @@ function sarifLevel(finding: Finding): "error" | "warning" | "note" {
 }
 
 function normalizeSarifUri(value: string): string {
-  return value.replaceAll("\\", "/");
+  return value.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/");
 }
