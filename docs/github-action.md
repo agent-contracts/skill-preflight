@@ -29,6 +29,8 @@ jobs:
 
 ## SARIF Upload
 
+SARIF file locations are relative to the scan target, including nested skill directory prefixes. Paths containing spaces, `#`, or `%` are URI-encoded. For repository Code Scanning uploads, scan the checkout root (`target: "."`) so locations align with repository paths; a narrower target uses that narrower directory as its base.
+
 Use SARIF when you want findings to appear in GitHub code scanning.
 
 ```yaml
