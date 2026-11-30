@@ -89,7 +89,8 @@ describe("SkillPreflight scanner", () => {
       "skills/first/SKILL.md", "skills/second/SKILL.md"
     ]);
     assert.ok(results.every((item) => item.locations[0].physicalLocation.region.startLine === 5));
-    assert.equal(JSON.stringify(sarif).includes(root), false);
+    assert.equal(JSON.stringify(results.map((item) => item.locations)).includes(root), false);
+    assert.equal(sarif.runs[0].properties.target, root);
     assert.ok(report.reports.every((skill) => skill.findings.every((item) => !item.file || !item.file.startsWith("skills/"))));
   });
 
