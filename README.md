@@ -239,6 +239,8 @@ The `SKILL.md` entrypoint must be available as readable text within the 1 MiB li
 
 If any file selected for a GitHub sparse download fails, SkillPreflight retries through an archive instead of silently scoring the incomplete download. If recovery also fails, it reports an error rather than returning a partial score.
 
+The archive fallback only extracts regular files. It stops if the full decompressed stream (including skipped content) exceeds 128 MiB or 100 times the compressed size. A narrower URL limits selected files but may still require downloading the same archive.
+
 ## Example Output
 
 ```text

@@ -1,10 +1,12 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import { mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import * as tar from "tar";
+import { unpackTar } from "modern-tar/fs";
 import { ProxyAgent } from "undici";
 import type { ResolvedTarget, ScannedFile, TextFile } from "./types.js";
 import { isPathExcluded } from "./policy.js";
@@ -586,52 +588,51 @@ export async function extractGitHubArchive(
 ): Promise<void> {
   let extractedFiles = 0;
   let extractedBytes = 0;
-  let archiveLimitError: GitHubResourceLimitError | undefined;
-
-  await tar.x({
-    file: archivePath,
-    cwd: destination,
+  const compressedBytes = (await stat(archivePath)).size;
+  const expandedLimit = Math.min(compressedBytes * 100, 2 * GITHUB_ARCHIVE_MAX_BYTES);
+  const extractor = unpackTar(destination, {
     strip: 1,
     strict: true,
-    preservePaths: false,
-    unlink: true,
+    fmode: 0o600,
+    dmode: 0o700,
     maxDepth: 64,
-    maxDecompressionRatio: 100,
-    filter: (entryPath, entry) => {
-      if (archiveLimitError) return false;
-      const relativePath = entryPath.split("/").slice(1).join("/");
-      if (!relativePath) return true;
-      if (subpath && !isWithinRepoPath(relativePath, subpath)) return false;
-      if (hasIgnoredPathSegment(relativePath)) return false;
-      if (!("type" in entry)) return false;
-      if (entry.type === "Directory") return true;
-      if (entry.type !== "File" && entry.type !== "OldFile" && entry.type !== "ContiguousFile") return false;
-
-      try {
-        if (!allowArchiveFile(relativePath, entry.size)) return false;
-      } catch (error) {
-        if (error instanceof GitHubResourceLimitError) {
-          archiveLimitError = error;
-          return false;
-        }
-        throw error;
+    filter: ({ name: relativePath, type, size }) => {
+      // The decoder has already stripped GitHub's top-level directory.
+      if (type !== "file") return false;
+      const parts = relativePath.split("/");
+      if (parts.length > 64 || /[\\:\0]/.test(relativePath) || parts.some((p) => !p || p === "." || p === "..")) {
+        throw new GitHubResourceLimitError("Unsafe or excessively deep GitHub archive path.");
       }
-
+      if (subpath && !isWithinRepoPath(relativePath, subpath)) return false;
+      if (hasIgnoredPathSegment(relativePath) || !allowArchiveFile(relativePath, size)) return false;
       extractedFiles += 1;
-      extractedBytes += entry.size;
+      extractedBytes += size;
       if (extractedFiles > GITHUB_SPARSE_MAX_FILES || extractedBytes > GITHUB_SPARSE_MAX_BYTES) {
-        archiveLimitError = new GitHubResourceLimitError(
+        throw new GitHubResourceLimitError(
           `GitHub archive exceeds the ${GITHUB_SPARSE_MAX_FILES}-file or ${formatByteLimit(
             GITHUB_SPARSE_MAX_BYTES
           )} extraction limit.`
         );
-        return false;
       }
-
       return true;
     }
   });
-  if (archiveLimitError) throw archiveLimitError;
+  await pipeline(
+    createReadStream(archivePath),
+    createGunzip(),
+    async function* limitExpansion(source) {
+      // Count skipped files and tar metadata as well as selected files.
+      let expanded = 0;
+      for await (const chunk of source) {
+        expanded += chunk.length;
+        if (expanded > expandedLimit) {
+          throw new GitHubResourceLimitError("GitHub archive exceeds the 100:1 or 128 MiB decompression limit.");
+        }
+        yield chunk;
+      }
+    },
+    extractor
+  );
 }
 
 export function allowArchiveFile(relativePath: string, size: number): boolean {
