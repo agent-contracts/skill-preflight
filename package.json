@@ -1,6 +1,6 @@
 {
   "name": "skill-preflight",
-  "version": "0.10.5",
+  "version": "0.10.6",
   "description": "Pre-install safety, token, and maintainability scorecard for AI agent skills.",
   "type": "module",
   "bin": {
@@ -59,10 +59,12 @@
   "dependencies": {
     "commander": "^14.0.3",
     "modern-tar": "0.8.7",
+    "semver": "^7.8.6",
     "undici": "^6.28.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "@types/semver": "^7.8.0",
     "typescript": "^5.9.3"
   }
 }
