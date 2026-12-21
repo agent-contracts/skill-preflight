@@ -1,3 +1,4 @@
+import validVersion from "semver/functions/valid.js";
 import type { CategoryId, Finding, Rule, Severity, SkillContext, TextFile } from "./types.js";
 import { estimateTokens, firstMatchLine } from "./utils.js";
 
@@ -437,7 +438,7 @@ function mcpConfigRule(): Rule {
             });
           }
 
-          if (command && /^(npx|uvx|pipx)$/i.test(command) && !hasPinnedToolPackage(command, args)) {
+          if (command && /^(npx(?:\.cmd)?|uvx|pipx)$/i.test(command) && !hasPinnedToolPackage(command, args)) {
             findings.push({
               id: "mcp.unpinned-tool-package",
               category: "footprint",
@@ -856,7 +857,44 @@ function getMcpServers(parsed: Record<string, unknown>): Array<[string, unknown]
   return [];
 }
 
+function isExactNpmPackage(spec: string): boolean {
+  const match = /^(?:@[\w.-]+\/)?[\w.-]+@([^\s@]+)$/.exec(spec);
+  return !!match && validVersion(match[1]) !== null;
+}
+
+const NPX_VALUE_OPTIONS = new Set(["--registry", "--cache", "--prefix", "--userconfig", "--loglevel", "--node-options"]);
+const NPX_FLAGS = new Set([
+  "-y", "-q", "--yes", "--no", "--no-install", "--quiet", "--silent", "--offline",
+  "--prefer-offline", "--prefer-online", "--ignore-scripts"
+]);
+
+function hasPinnedNpxPackages(args: string[]): boolean {
+  const packages: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-p" || arg === "--package") {
+      packages.push(args[++i] ?? "");
+    } else if (/^(?:-p|--package)=/.test(arg)) {
+      packages.push(arg.slice(arg.indexOf("=") + 1));
+    } else if (arg === "--" || !arg.startsWith("-")) {
+      // After the first positional argument, options belong to the launched tool.
+      if (!packages.length) packages.push(arg === "--" ? args[i + 1] ?? "" : arg);
+      break;
+    } else if (NPX_VALUE_OPTIONS.has(arg)) {
+      i++;
+    } else if (/^(?:-c|--call)(?:=|$)/.test(arg)) {
+      break;
+    } else if (!NPX_FLAGS.has(arg) && !arg.includes("=")) {
+      // Do not mistake an unknown option's value for a package.
+      return false;
+    }
+  }
+  return packages.length > 0 && packages.every(isExactNpmPackage);
+}
+
 function hasPinnedToolPackage(command: string, args: string[]): boolean {
+  if (/^npx(?:\.cmd)?$/i.test(command)) return hasPinnedNpxPackages(args);
+
   const sourceOption = command.toLowerCase() === "uvx" ? "--from"
     : command.toLowerCase() === "pipx" ? "--spec" : undefined;
   if (sourceOption) {

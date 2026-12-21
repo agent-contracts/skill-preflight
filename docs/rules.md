@@ -65,6 +65,13 @@ It flags:
 
 Environment references such as `${API_KEY}`, `$env:API_KEY`, `$API_KEY`, and `%API_KEY%` are not treated as hardcoded secrets.
 
+For `npx` and `npx.cmd`, the scanner checks the first positional package or
+all explicit leading `--package` / `-p` selections. Each must specify an exact
+version, such as `@scope/server@1.2.3`. Tags, ranges and version strings
+forwarded to the tool do not count. This is a static check for common launcher
+options, not a full npm CLI parser. An unknown option with an ambiguous value
+can produce a warning. Pinning does not verify package contents.
+
 For Python MCP tools, exact release pins in `uvx --from 'package==1.2.3' tool`
 and `pipx run --spec 'package==1.2.3' tool` are recognized, including the
 `--from=...` and `--spec=...` forms and package extras. Ranges and wildcard
